@@ -1,7 +1,7 @@
 // ID: ext_novel_konkon
 // NAME: Konkon (Web Novel)
 // TYPE: novel
-// VERSION: 1.0.2
+// VERSION: 1.0.3
 // COLOR: #79C994
 // ICON: https://konkon.ink/icons/icon-192.png
 // REFERER: https://konkon.ink/
@@ -9,11 +9,13 @@
 /**
  * Ekstensi Novel KonMik untuk Konkon (https://konkon.ink/)
  * Mendukung katalog update terbaru, trending/populer, pencarian judul, info detail lengkap beserta bab per volume, dan pembaca bab (HTML & ilustrasi).
+ * Dilengkapi Smart Proxy Fallback untuk bypass pemblokiran ISP Indonesia (TrustPositif / Nawala).
  */
 
 var KonmikExtension = (function () {
   var API_BASE = "https://api-k.konkon.ink";
   var WEB_BASE = "https://konkon.ink";
+  var PROXY_BASE = "https://api.konkon.id/proxy";
 
   var defaultHeaders = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
@@ -24,31 +26,11 @@ var KonmikExtension = (function () {
 
   function safeJsonParse(text) {
     if (!text) return {};
-    var t = String(text).replace(/^\uFEFF/, "").trim();
-    if (!t) return {};
-    var out = "";
-    var inStr = false;
-    var esc = false;
-    for (var i = 0; i < t.length; i++) {
-      var c = t[i];
-      var cc = t.charCodeAt(i);
-      if (esc) { out += c; esc = false; continue; }
-      if (c === "\\") { out += c; esc = true; continue; }
-      if (c === '"') { inStr = !inStr; out += c; continue; }
-      if (inStr && cc < 32) {
-        if (cc === 9) out += "\\t";
-        else if (cc === 10) out += "\\n";
-        else if (cc === 13) out += "\\r";
-        else out += "\\u00" + (cc < 16 ? "0" : "") + cc.toString(16);
-        continue;
-      }
-      out += c;
-    }
     try {
-      return JSON.parse(out);
+      return JSON.parse(text);
     } catch (_) {
       try {
-        return JSON.parse(t);
+        return JSON.parse(String(text).replace(/[\u0000-\u001F]+/g, " "));
       } catch (e) {
         return {};
       }
@@ -74,15 +56,22 @@ var KonmikExtension = (function () {
 
   function buildCoverUrl(item) {
     if (!item) return WEB_BASE + "/images/default-cover.jpg";
+    var imgUrl = "";
     if (item.featured_image_url && typeof item.featured_image_url === "string" && item.featured_image_url.indexOf("http") === 0) {
-      return item.featured_image_url;
+      imgUrl = item.featured_image_url;
+    } else {
+      var key = item.featured_image_thumb_medium_key || item.featured_image_thumb_small_key || item.featured_image_key || item.featured_image;
+      if (!key) return WEB_BASE + "/images/default-cover.jpg";
+      if (key.indexOf("http") === 0) {
+        imgUrl = key;
+      } else {
+        var b64 = base64Encode(key);
+        if (!b64) return WEB_BASE + "/images/default-cover.jpg";
+        imgUrl = API_BASE + "/api/media/k/" + b64 + "?w=260&q=70&format=webp";
+      }
     }
-    var key = item.featured_image_thumb_medium_key || item.featured_image_thumb_small_key || item.featured_image_key || item.featured_image;
-    if (!key) return WEB_BASE + "/images/default-cover.jpg";
-    if (key.indexOf("http") === 0) return key;
-    var b64 = base64Encode(key);
-    if (!b64) return WEB_BASE + "/images/default-cover.jpg";
-    return API_BASE + "/api/media/k/" + b64 + "?w=260&q=70&format=webp";
+    // Dilewatkan melalui proxy KonMik agar gambar sampul tidak terblokir oleh ISP Indonesia
+    return PROXY_BASE + "?url=" + encodeURIComponent(imgUrl);
   }
 
   function cleanHtml(str) {
@@ -97,6 +86,31 @@ var KonmikExtension = (function () {
       .replace(/&#39;/g, "'")
       .replace(/\s+/g, " ")
       .trim();
+  }
+
+  async function smartFetch(url) {
+    // 1. Coba request langsung terlebih dahulu
+    try {
+      var res = await fetch(url, { headers: defaultHeaders });
+      if (res && res.ok) {
+        var text = await res.text();
+        if (text && text.length > 5) {
+          return safeJsonParse(text);
+        }
+      }
+    } catch (_) {}
+
+    // 2. Fallback otomatis ke proxy resmi KonMik di VPS jika terblokir oleh Internet Positif / ISP
+    try {
+      var proxyUrl = PROXY_BASE + "?url=" + encodeURIComponent(url);
+      var pRes = await fetch(proxyUrl, { headers: defaultHeaders });
+      if (pRes && pRes.ok) {
+        var pText = await pRes.text();
+        return safeJsonParse(pText);
+      }
+    } catch (_) {}
+
+    return {};
   }
 
   return {
@@ -116,16 +130,13 @@ var KonmikExtension = (function () {
       } else {
         var sort = (filters && filters.sort) ? String(filters.sort).toLowerCase() : "latest";
         if ((sort === "popular" || sort === "trending") && page === 1) {
-          url = API_BASE + "/api/public/novels_trending?limit=30";
+          url = API_BASE + "/api/public/novels_trending?limit=20";
         } else {
           url = API_BASE + "/api/public/latest-updates?page=" + page + "&per_page=20";
         }
       }
 
-      var res = await fetch(url, { headers: defaultHeaders });
-      if (!res.ok) throw new Error("HTTP " + res.status);
-      var text = await res.text();
-      var json = safeJsonParse(text);
+      var json = await smartFetch(url);
 
       var rawList = [];
       if (Array.isArray(json.results)) {
@@ -166,10 +177,7 @@ var KonmikExtension = (function () {
       slug = slug.replace(/^https?:\/\/[^\/]+\/read\//i, "").replace(/\/+$/, "");
 
       var url = API_BASE + "/api/public/novels/" + encodeURIComponent(slug) + "?per_page=500";
-      var res = await fetch(url, { headers: defaultHeaders });
-      if (!res.ok) throw new Error("HTTP " + res.status);
-      var text = await res.text();
-      var json = safeJsonParse(text);
+      var json = await smartFetch(url);
       var novel = (json && json.data) ? json.data : json;
 
       var allChapters = [];
@@ -204,27 +212,24 @@ var KonmikExtension = (function () {
       if (pagination && pagination.last_page > 1) {
         for (var p = 2; p <= pagination.last_page && p <= 10; p++) {
           try {
-            var nextRes = await fetch(API_BASE + "/api/public/novels/" + encodeURIComponent(slug) + "?page=" + p + "&per_page=500", { headers: defaultHeaders });
-            if (nextRes.ok) {
-              var nextText = await nextRes.text();
-              var nextJson = safeJsonParse(nextText);
-              var nextData = nextJson.data || nextJson;
-              var nextVols = Array.isArray(nextData.volumes) ? nextData.volumes : [];
-              for (var nv = 0; nv < nextVols.length; nv++) {
-                var nextVol = nextVols[nv];
-                var nextChapters = Array.isArray(nextVol.chapters) ? nextVol.chapters : [];
-                for (var nc = 0; nc < nextChapters.length; nc++) {
-                  var nextCh = nextChapters[nc];
-                  if (nextCh.status && nextCh.status !== "published") continue;
-                  allChapters.push({
-                    id: nextCh.id,
-                    title: nextCh.title || ("Chapter " + (nextCh.order || "")),
-                    slug: String(nextCh.id),
-                    date: nextCh.created_at ? nextCh.created_at.split("T")[0] : "-",
-                    chapter_number: nextCh.title || ("Chapter " + (nextCh.order || "")),
-                    volume: nextVol.title || ""
-                  });
-                }
+            var nextUrl = API_BASE + "/api/public/novels/" + encodeURIComponent(slug) + "?page=" + p + "&per_page=500";
+            var nextJson = await smartFetch(nextUrl);
+            var nextData = nextJson.data || nextJson;
+            var nextVols = Array.isArray(nextData.volumes) ? nextData.volumes : [];
+            for (var nv = 0; nv < nextVols.length; nv++) {
+              var nextVol = nextVols[nv];
+              var nextChapters = Array.isArray(nextVol.chapters) ? nextVol.chapters : [];
+              for (var nc = 0; nc < nextChapters.length; nc++) {
+                var nextCh = nextChapters[nc];
+                if (nextCh.status && nextCh.status !== "published") continue;
+                allChapters.push({
+                  id: nextCh.id,
+                  title: nextCh.title || ("Chapter " + (nextCh.order || "")),
+                  slug: String(nextCh.id),
+                  date: nextCh.created_at ? nextCh.created_at.split("T")[0] : "-",
+                  chapter_number: nextCh.title || ("Chapter " + (nextCh.order || "")),
+                  volume: nextVol.title || ""
+                });
               }
             }
           } catch (_) {}
@@ -255,10 +260,7 @@ var KonmikExtension = (function () {
       var chapterId = idMatch ? idMatch[1] : chapterSlug;
 
       var url = API_BASE + "/api/public/chapters/" + chapterId;
-      var res = await fetch(url, { headers: defaultHeaders });
-      if (!res.ok) throw new Error("HTTP " + res.status);
-      var text = await res.text();
-      var json = safeJsonParse(text);
+      var json = await smartFetch(url);
       var data = (json && json.data) ? json.data : json;
 
       var html = (data.content || "").trim();
