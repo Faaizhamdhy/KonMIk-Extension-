@@ -1,7 +1,7 @@
 // ID: ext_novel_konkon
 // NAME: Konkon (Web Novel)
 // TYPE: novel
-// VERSION: 1.0.0
+// VERSION: 1.0.1
 // COLOR: #79C994
 // ICON: https://konkon.ink/icons/icon-192.png
 // REFERER: https://konkon.ink/
@@ -41,7 +41,8 @@ var KonmikExtension = {
 
     const res = await fetch(url, { headers: this.defaultHeaders });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const json = await res.json();
+    const text = await res.text();
+    const json = this._safeJsonParse(text);
 
     let rawList = [];
     if (Array.isArray(json.results)) {
@@ -79,7 +80,8 @@ var KonmikExtension = {
     const url = `${this.apiBaseUrl}/api/public/novels/${encodeURIComponent(slug)}?per_page=500`;
     const res = await fetch(url, { headers: this.defaultHeaders });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const json = await res.json();
+    const text = await res.text();
+    const json = this._safeJsonParse(text);
     const novel = (json && json.data) ? json.data : json;
 
     const allChapters = [];
@@ -88,7 +90,11 @@ var KonmikExtension = {
 
     for (const vol of volumes) {
       const vChapters = Array.isArray(vol.chapters) ? vol.chapters : [];
-      vChapters.sort((a, b) => (Number(a.sort_order ?? a.order ?? a.id) || 0) - (Number(b.sort_order ?? b.order ?? b.id) || 0));
+      vChapters.sort((a, b) => {
+        const orderA = a.sort_order != null ? a.sort_order : (a.order != null ? a.order : a.id);
+        const orderB = b.sort_order != null ? b.sort_order : (b.order != null ? b.order : b.id);
+        return (Number(orderA) || 0) - (Number(orderB) || 0);
+      });
       for (const ch of vChapters) {
         if (ch.status && ch.status !== "published") continue;
         allChapters.push({
@@ -109,7 +115,8 @@ var KonmikExtension = {
         try {
           const nextRes = await fetch(`${this.apiBaseUrl}/api/public/novels/${encodeURIComponent(slug)}?page=${p}&per_page=500`, { headers: this.defaultHeaders });
           if (nextRes.ok) {
-            const nextJson = await nextRes.json();
+            const nextText = await nextRes.text();
+            const nextJson = this._safeJsonParse(nextText);
             const nextData = nextJson.data || nextJson;
             const nextVols = Array.isArray(nextData.volumes) ? nextData.volumes : [];
             for (const vol of nextVols) {
@@ -157,7 +164,8 @@ var KonmikExtension = {
     const url = `${this.apiBaseUrl}/api/public/chapters/${chapterId}`;
     const res = await fetch(url, { headers: this.defaultHeaders });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const json = await res.json();
+    const text = await res.text();
+    const json = this._safeJsonParse(text);
     const data = (json && json.data) ? json.data : json;
 
     let html = (data.content || "").trim();
@@ -175,6 +183,39 @@ var KonmikExtension = {
       title: data.title || `Chapter ${chapterId}`,
       html: html
     };
+  },
+
+  _safeJsonParse(text) {
+    if (!text) return {};
+    var t = String(text).replace(/^\uFEFF/, '').trim();
+    if (!t) return {};
+    var out = '';
+    var inStr = false;
+    var esc = false;
+    for (var i = 0; i < t.length; i++) {
+      var c = t[i];
+      var cc = t.charCodeAt(i);
+      if (esc) { out += c; esc = false; continue; }
+      if (c === '\\') { out += c; esc = true; continue; }
+      if (c === '"') { inStr = !inStr; out += c; continue; }
+      if (inStr && cc < 32) {
+        if (cc === 9) out += '\\t';
+        else if (cc === 10) out += '\\n';
+        else if (cc === 13) out += '\\r';
+        else out += '\\u00' + (cc < 16 ? '0' : '') + cc.toString(16);
+        continue;
+      }
+      out += c;
+    }
+    try {
+      return JSON.parse(out);
+    } catch (_) {
+      try {
+        return JSON.parse(t);
+      } catch (e) {
+        return {};
+      }
+    }
   },
 
   _base64Encode(str) {
