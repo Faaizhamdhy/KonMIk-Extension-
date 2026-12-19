@@ -1,13 +1,14 @@
 // ID: ext_novel_wattpad
 // NAME: Wattpad
 // TYPE: novel
-// VERSION: 1.0.0
+// VERSION: 1.0.1
 // COLOR: #FF500A
 // ICON: https://www.google.com/s2/favicons?domain=wattpad.com&sz=128
 // REFERER: https://www.wattpad.com/
 
 var KonmikExtension = (function () {
   var BASE = 'https://www.wattpad.com';
+  var PROXY = 'https://api.konkon.id/proxy?url=';
 
   function makeHeaders(accept) {
     return {
@@ -36,11 +37,35 @@ var KonmikExtension = (function () {
     return d.getDate() + '/' + (d.getMonth() + 1) + '/' + d.getFullYear();
   }
 
+  async function smartFetchText(url, accept) {
+    var headers = makeHeaders(accept);
+    try {
+      var res = await fetch(url, { headers: headers });
+      if (res && res.ok) {
+        var text = await res.text();
+        if (text && text.trim().length > 0) {
+          var trimmed = text.trim();
+          // Deteksi halaman blokir HTML saat mengharapkan JSON
+          if (accept === 'application/json' && trimmed.charAt(0) === '<') {
+            throw new Error('Blocked HTML response');
+          }
+          return text;
+        }
+      }
+    } catch (e) {}
+
+    // Fallback ke KonMik Proxy jika koneksi langsung diblokir ISP / CloudFront
+    var proxyRes = await fetch(PROXY + encodeURIComponent(url), { headers: headers });
+    if (!proxyRes || !proxyRes.ok) {
+      throw new Error('HTTP ' + (proxyRes ? proxyRes.status : 'Error'));
+    }
+    var proxyText = await proxyRes.text();
+    if (!proxyText) throw new Error('Empty response');
+    return proxyText;
+  }
+
   async function getJson(url) {
-    var res = await fetch(url, { headers: makeHeaders() });
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    var text = await res.text();
-    if (!text) throw new Error('Empty response');
+    var text = await smartFetchText(url, 'application/json');
     return JSON.parse(text);
   }
 
@@ -123,9 +148,7 @@ var KonmikExtension = (function () {
     var textUrl = BASE + '/apiv2/storytext?id=' + encodeURIComponent(pid);
     var metaUrl = BASE + '/api/v3/story_parts/' + encodeURIComponent(pid) + '?fields=id,title';
 
-    var textRes = await fetch(textUrl, { headers: makeHeaders() });
-    if (!textRes.ok) throw new Error('HTTP ' + textRes.status);
-    var html = await textRes.text();
+    var html = await smartFetchText(textUrl, 'text/html, text/plain, */*');
 
     var title = '';
     try {
