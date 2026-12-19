@@ -1,7 +1,7 @@
 // ID: ext_novel_wattpad
 // NAME: Wattpad
 // TYPE: novel
-// VERSION: 1.0.2
+// VERSION: 1.0.3
 // COLOR: #FF500A
 // ICON: https://www.google.com/s2/favicons?domain=wattpad.com&sz=128
 // REFERER: https://www.wattpad.com/
@@ -73,7 +73,7 @@ var KonmikExtension = (function () {
     var limit = 20;
     var offset = (page - 1) * limit;
     var q = (query && String(query).trim().length > 0) ? String(query).trim() : '';
-    var fields = '&fields=stories(id,title,cover,completed)';
+    var fields = '&fields=stories(id,title,cover,completed,numParts)';
     var url = '';
 
     if (q) {
@@ -87,7 +87,9 @@ var KonmikExtension = (function () {
     var json = await getJson(url);
     var stories = (json && Array.isArray(json.stories)) ? json.stories : [];
 
-    return stories.map(function (s) {
+    return stories.filter(function (s) {
+      return s && (s.numParts == null || s.numParts > 0);
+    }).map(function (s) {
       return {
         id: String(s.id || ''),
         slug: String(s.id || ''),
@@ -95,7 +97,8 @@ var KonmikExtension = (function () {
         cover: String(s.cover || ''),
         source: 'ext_novel_wattpad',
         type: 'Web Novel',
-        status: s.completed ? 'Completed' : 'Ongoing'
+        status: s.completed ? 'Completed' : 'Ongoing',
+        latest_chapter: s.numParts ? (s.numParts + ' Part') : null
       };
     });
   }
