@@ -1,7 +1,7 @@
 // ID: ext_novel_wattpad
 // NAME: Wattpad
 // TYPE: novel
-// VERSION: 1.0.1
+// VERSION: 1.0.2
 // COLOR: #FF500A
 // ICON: https://www.google.com/s2/favicons?domain=wattpad.com&sz=128
 // REFERER: https://www.wattpad.com/
@@ -44,10 +44,9 @@ var KonmikExtension = (function () {
       if (res && res.ok) {
         var text = await res.text();
         if (text && text.trim().length > 0) {
-          var trimmed = text.trim();
-          // Deteksi halaman blokir HTML saat mengharapkan JSON
-          if (accept === 'application/json' && trimmed.charAt(0) === '<') {
-            throw new Error('Blocked HTML response');
+          var first = text.trim().charAt(0);
+          if (accept === 'application/json' && first !== '{' && first !== '[') {
+            throw new Error('Non-JSON response');
           }
           return text;
         }
@@ -74,14 +73,15 @@ var KonmikExtension = (function () {
     var limit = 20;
     var offset = (page - 1) * limit;
     var q = (query && String(query).trim().length > 0) ? String(query).trim() : '';
+    var fields = '&fields=stories(id,title,cover,completed)';
     var url = '';
 
     if (q) {
-      url = BASE + '/api/v3/stories?query=' + encodeURIComponent(q) + '&limit=' + limit + '&offset=' + offset;
+      url = BASE + '/api/v3/stories?query=' + encodeURIComponent(q) + '&limit=' + limit + '&offset=' + offset + fields;
     } else {
       var sort = (filters && filters.sort) ? filters.sort : 'popular';
       var filterParam = sort === 'latest' ? 'new' : 'hot';
-      url = BASE + '/api/v3/stories?filter=' + filterParam + '&language=20&limit=' + limit + '&offset=' + offset;
+      url = BASE + '/api/v3/stories?filter=' + filterParam + '&language=20&limit=' + limit + '&offset=' + offset + fields;
     }
 
     var json = await getJson(url);
@@ -105,7 +105,7 @@ var KonmikExtension = (function () {
     if (!sid) throw new Error('ID cerita Wattpad tidak valid');
 
     var url = BASE + '/api/v3/stories/' + encodeURIComponent(sid) +
-      '?fields=id,title,length,createDate,modifyDate,voteCount,readCount,commentCount,description,url,cover,completed,tags,user(name,fullname),parts(id,title,url,createDate,modifyDate,length,wordCount)';
+      '?fields=id,title,description,cover,completed,tags,user(name,fullname),parts(id,title,createDate,modifyDate)';
     var d = await getJson(url);
     if (!d || !d.id) throw new Error('Gagal memuat detail cerita Wattpad');
 
