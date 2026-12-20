@@ -1,7 +1,7 @@
 // ID: ext_novel_wattpad
 // NAME: Wattpad
 // TYPE: novel
-// VERSION: 1.0.3
+// VERSION: 1.0.4
 // COLOR: #FF500A
 // ICON: https://www.google.com/s2/favicons?domain=wattpad.com&sz=128
 // REFERER: https://www.wattpad.com/
@@ -16,6 +16,34 @@ var KonmikExtension = (function () {
       'Referer': BASE + '/',
       'Accept': accept || 'application/json'
     };
+  }
+
+  function fixJson(text) {
+    var out = '';
+    var inStr = false;
+    var esc = false;
+    for (var i = 0; i < text.length; i++) {
+      var c = text[i];
+      var cc = text.charCodeAt(i);
+      if (esc) { out += c; esc = false; continue; }
+      if (c === '\\') { out += c; esc = true; continue; }
+      if (c === '"') { inStr = !inStr; out += c; continue; }
+      if (inStr && cc < 32) {
+        if (cc === 9) out += '\\t';
+        else if (cc === 10) out += '\\n';
+        else if (cc === 13) out += '\\r';
+        else out += '\\u00' + (cc < 16 ? '0' : '') + cc.toString(16);
+        continue;
+      }
+      out += c;
+    }
+    return out;
+  }
+
+  function safeJsonParse(text) {
+    var t = text ? text.replace(/^\uFEFF/, '').trim() : '';
+    if (!t) throw new Error('Empty response');
+    return JSON.parse(fixJson(t));
   }
 
   function extractId(input) {
@@ -65,7 +93,7 @@ var KonmikExtension = (function () {
 
   async function getJson(url) {
     var text = await smartFetchText(url, 'application/json');
-    return JSON.parse(text);
+    return safeJsonParse(text);
   }
 
   async function getList(page, query, filters) {
@@ -107,10 +135,19 @@ var KonmikExtension = (function () {
     var sid = extractId(slug);
     if (!sid) throw new Error('ID cerita Wattpad tidak valid');
 
-    var url = BASE + '/api/v3/stories/' + encodeURIComponent(sid) +
-      '?fields=id,title,description,cover,completed,tags,user(name,fullname),parts(id,title,createDate,modifyDate)';
+    var baseDetailUrl = BASE + '/api/v3/stories/' + encodeURIComponent(sid);
+    var url = baseDetailUrl + '?fields=id,title,description,cover,completed,tags,user(name,fullname),parts(id,title,createDate,modifyDate)';
     var d = await getJson(url);
     if (!d || !d.id) throw new Error('Gagal memuat detail cerita Wattpad');
+
+    if (!Array.isArray(d.parts) || d.parts.length === 0) {
+      try {
+        var full = await getJson(baseDetailUrl);
+        if (full && Array.isArray(full.parts) && full.parts.length > 0) {
+          d = full;
+        }
+      } catch (e) {}
+    }
 
     var author = '';
     if (d.user) {
